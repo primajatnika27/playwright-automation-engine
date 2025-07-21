@@ -1,0 +1,16 @@
+{
+  "name": "automation-testing-engine",
+  "version": "1.0.0",
+  "main": "index.js",
+  "type": "module",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "@playwright/test": "^1.44.1",
+    "express": "^4.18.2",
+    "jsonpath": "^1.1.1",
+    "node-fetch": "^3.3.2",
+    "pdfkit": "^0.17.1"
+  }
+}
