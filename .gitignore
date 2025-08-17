@@ -1,0 +1,5 @@
+# Abaikan Node modules
+node_modules/
+
+# Abaikan file .env
+.env
