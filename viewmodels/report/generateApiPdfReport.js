@@ -1,4 +1,6 @@
 import PDFDocument from 'pdfkit';
+import dotenv from 'dotenv';
+dotenv.config();
 import fs from 'fs';
 import path from 'path';
 
@@ -22,6 +24,14 @@ export async function generateApiPdfReport(groupResult, fileBaseName, artifactsD
   // --- COVER PAGE ---
   doc.fontSize(22).text('API Test Report', { align: 'center', underline: true });
   doc.moveDown();
+  // Tambahkan URL report jika host tersedia
+  const host = process.env.HOSTNAME || process.env.HOST;
+  if (host) {
+    const reportUrl = `http://${host}/api_artifacts/reports/${fileName}`;
+    doc.fontSize(11).fillColor('blue').text(`Report URL: ${reportUrl}`, { link: reportUrl, underline: true });
+    doc.fillColor('black');
+    doc.moveDown(0.5);
+  }
   doc.fontSize(14).text(`Test Case: ${groupResult.name} (ID: ${groupResult.id})`);
   doc.fontSize(12).text(`Generated: ${new Date().toLocaleString()}`);
   doc.fontSize(12).text(`Status:`, { continued: true });
@@ -61,26 +71,39 @@ export async function generateApiPdfReport(groupResult, fileBaseName, artifactsD
   // Draw header bottom border
   doc.moveTo(startX, tableY + 22).lineTo(startX + colWidths.reduce((a, b) => a + b, 0), tableY + 22).stroke();
 
+  // Helper untuk replace {{var}} dengan value dari savedVars
+  function replaceVars(str, vars) {
+    if (typeof str !== 'string') return str;
+    return str.replace(/{{(.*?)}}/g, (_, varName) => vars && vars[varName] !== undefined ? vars[varName] : `{{${varName}}}`);
+  }
+
   // Table rows
   let rowY = tableY + 22;
   groupResult.steps.forEach((step, idx) => {
     x = startX;
     doc.fontSize(10).font('Helvetica').fillColor('black');
-    doc.rect(x, rowY, colWidths[0], 20).stroke();
-    doc.text(String(idx + 1), x + 2, rowY + 5, { width: colWidths[0] - 4, align: 'center' }); x += colWidths[0];
-    doc.rect(x, rowY, colWidths[1], 20).stroke();
-    doc.text(step.method || step.action, x + 2, rowY + 5, { width: colWidths[1] - 4, align: 'center' }); x += colWidths[1];
-    doc.rect(x, rowY, colWidths[2], 20).stroke();
-    doc.text(step.endpoint || '', x + 2, rowY + 5, { width: colWidths[2] - 4 }); x += colWidths[2];
-    doc.rect(x, rowY, colWidths[3], 20).stroke();
-    doc.fillColor(step.success ? 'green' : 'red').font('Helvetica-Bold').text(step.success ? 'PASS' : 'FAIL', x + 2, rowY + 5, { width: colWidths[3] - 4, align: 'center' });
-    doc.fillColor('black').font('Helvetica'); x += colWidths[3];
-    doc.rect(x, rowY, colWidths[4], 20).stroke();
-    const assertions = Array.isArray(step.assertions) ? step.assertions.map(a => a.type).join(', ') : '';
-    doc.text(assertions, x + 2, rowY + 5, { width: colWidths[4] - 4 }); x += colWidths[4];
-    doc.rect(x, rowY, colWidths[5], 20).stroke();
-    doc.text(step.error || '', x + 2, rowY + 5, { width: colWidths[5] - 4 });
-    rowY += 20;
+    // Prepare contents for each column
+    const colContents = [
+      String(idx + 1),
+      step.method || step.action,
+      replaceVars(step.endpoint || '', step.savedVars),
+      step.success ? 'PASS' : 'FAIL',
+      Array.isArray(step.assertions) ? step.assertions.map(a => replaceVars(a.type, step.savedVars)).join(', ') : '',
+      replaceVars(step.error || '', step.savedVars)
+    ];
+    // Measure max height needed for this row
+    const colHeights = colContents.map((content, i) => {
+      return doc.heightOfString(content, { width: colWidths[i] - 4, align: i === 0 || i === 1 || i === 3 ? 'center' : 'left' });
+    });
+    const rowHeight = Math.max(...colHeights) + 10; // 10px padding
+    // Draw cells and text
+    x = startX;
+    for (let i = 0; i < colContents.length; i++) {
+      doc.rect(x, rowY, colWidths[i], rowHeight).stroke();
+      doc.text(colContents[i], x + 2, rowY + 5, { width: colWidths[i] - 4, align: i === 0 || i === 1 || i === 3 ? 'center' : 'left' });
+      x += colWidths[i];
+    }
+    rowY += rowHeight;
   });
   doc.moveDown(1.5);
 
@@ -88,22 +111,28 @@ export async function generateApiPdfReport(groupResult, fileBaseName, artifactsD
   // --- DETAIL PER STEP ---
   groupResult.steps.forEach((step, idx) => {
     doc.addPage();
-    doc.fontSize(15).font('Helvetica-Bold').text(`Step ${idx + 1}: ${step.method || step.action} ${step.endpoint || ''}`);
+    doc.fontSize(15).font('Helvetica-Bold').text(`Step ${idx + 1}: ${replaceVars(step.method || step.action, step.savedVars)} ${replaceVars(step.endpoint || '', step.savedVars)}`);
     doc.moveDown(0.5);
     doc.fontSize(12).font('Helvetica').text(`Status:`, { continued: true });
     doc.fillColor(step.success ? 'green' : 'red').font('Helvetica-Bold').text(` ${step.success ? 'PASS' : 'FAIL'}`);
     doc.fillColor('black').font('Helvetica');
     if (step.error) {
-      doc.fontSize(11).fillColor('red').text(`Error: ${step.error}`);
+      doc.fontSize(11).fillColor('red').text(`Error: ${replaceVars(step.error, step.savedVars)}`);
       doc.fillColor('black');
     }
     doc.moveDown(0.5);
+    // Saved Vars (chaining)
+    if (step.savedVars && Object.keys(step.savedVars).length > 0) {
+      doc.fontSize(12).font('Helvetica-Bold').text('Saved Vars (Chaining):');
+      doc.fontSize(10).font('Courier').text(prettyJson(step.savedVars));
+      doc.moveDown(0.5);
+    }
     // Request
     doc.fontSize(12).font('Helvetica-Bold').text('Request:');
-    doc.fontSize(10).font('Courier').text(`Method: ${step.method}`);
-    doc.text(`URL: ${step.endpoint || ''}`);
-    if (step.headers) doc.text(`Headers: ${prettyJson(step.headers)}`);
-    if (step.body) doc.text(`Body: ${prettyJson(step.body)}`);
+    doc.fontSize(10).font('Courier').text(`Method: ${replaceVars(step.method, step.savedVars)}`);
+    doc.text(`URL: ${replaceVars(step.endpoint || '', step.savedVars)}`);
+    if (step.headers) doc.text(`Headers: ${prettyJson(JSON.parse(replaceVars(JSON.stringify(step.headers), step.savedVars)))}`);
+    if (step.body) doc.text(`Body: ${prettyJson(JSON.parse(replaceVars(JSON.stringify(step.body), step.savedVars)))}`);
     doc.moveDown(0.5);
     // Response
     if (step.api) {
@@ -117,7 +146,7 @@ export async function generateApiPdfReport(groupResult, fileBaseName, artifactsD
     if (Array.isArray(step.assertions)) {
       doc.fontSize(12).font('Helvetica-Bold').text('Assertions:');
       step.assertions.forEach((a, i) => {
-        doc.font('Helvetica').fontSize(10).text(`- [${a.type}] ${a.expected || a.jsonPath || ''}`);
+        doc.font('Helvetica').fontSize(10).text(`- [${replaceVars(a.type, step.savedVars)}] ${replaceVars(a.expected || a.jsonPath || '', step.savedVars)}`);
       });
       doc.moveDown(0.5);
     }
